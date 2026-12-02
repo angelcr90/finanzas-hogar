@@ -478,7 +478,7 @@
             </p>
           </div>
           <button id="apply-fixed-view-btn" class="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md shadow-indigo-600/20 active:scale-95 transition flex items-center justify-center gap-1.5">
-            <span>⚡</span> Aplicar a <span id="fixed-target-month-name" class="capitalize">este mes</span>
+            <span>⚡</span> Aplicar pendientes a <span id="fixed-target-month-name" class="capitalize">este mes</span>
           </button>
         </div>
 
@@ -493,7 +493,7 @@
             <h3 id="fixed-form-title" class="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Añadir Gasto Fijo</h3>
             <button type="button" id="cancel-fixed-edit-btn" class="hidden text-xs font-semibold text-rose-500">Cancelar edición</button>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
             <input type="text" id="fixed-name" required placeholder="Concepto (ej. Hipoteca, Luz...)"
               class="px-3.5 py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-indigo-500" />
             <input type="number" id="fixed-amount" inputmode="decimal" step="0.01" min="0.01" required placeholder="Importe (€)"
@@ -501,6 +501,8 @@
             <select id="fixed-category" class="px-3.5 py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-indigo-500">
               <!-- Poblado dinámicamente -->
             </select>
+            <input type="number" id="fixed-day" inputmode="numeric" min="1" max="31" placeholder="Día cargo (1-31)"
+              class="px-3.5 py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold outline-none focus:ring-2 focus:ring-indigo-500" />
           </div>
           <button type="submit" id="save-fixed-btn" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-bold active:scale-95 transition">
             + Guardar Gasto Fijo
@@ -937,8 +939,8 @@ function getOrCreateSheet() {
       ];
 
       const DEFAULT_FIXED_EXPENSES = [
-        { id: 'fix_hipoteca', name: 'Hipoteca', amount: 1000, category: 'Vivienda y Vehículos', method: 'CC' },
-        { id: 'fix_renting', name: 'Renting coches', amount: 628, category: 'Vivienda y Vehículos', method: 'CC' }
+        { id: 'fix_hipoteca', name: 'Hipoteca', amount: 1000, category: 'Vivienda y Vehículos', method: 'CC', dayOfMonth: 28 },
+        { id: 'fix_renting', name: 'Renting coches', amount: 628, category: 'Vivienda y Vehículos', method: 'CC', dayOfMonth: 5 }
       ];
 
       // Generar datos de demostración realistas en el mes actual y anteriores
@@ -1360,6 +1362,7 @@ function getOrCreateSheet() {
         renderBudgetsDashboard(monthMovs);
         renderPersonSummary(monthMovs);
         renderMovementsList(monthMovs);
+        renderFixedExpensesView();
         renderCharts();
       }
 
@@ -2098,14 +2101,28 @@ function getOrCreateSheet() {
       }
 
       /* =========================================================================
-       * 10. GESTIÓN DE GASTOS FIJOS RECURRENTES
+       * 10. GESTIÓN DE GASTOS FIJOS RECURRENTES (INDIVIDUAL Y EN BLOQUE)
        * ========================================================================= */
+      function getFixedExpenseDateForMonth(year, monthIndex, dayOfMonth) {
+        const lastDayOfMonth = new Date(year, monthIndex + 1, 0).getDate();
+        const targetDay = Math.min(Math.max(1, Number(dayOfMonth) || 1), lastDayOfMonth);
+        return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
+      }
+
+      function isFixedAppliedInMonth(fix, monthMovs) {
+        return monthMovs.some(m =>
+          m.isFixed && (m.fixedRefId === fix.id || m.description?.toLowerCase() === fix.name.toLowerCase())
+        );
+      }
+
       function renderFixedExpensesView() {
         const listEl = document.getElementById('fixed-expenses-list');
         const catSelect = document.getElementById('fixed-category');
+        if (!listEl || !catSelect) return;
 
+        const currentSelectedCat = catSelect.value;
         catSelect.innerHTML = state.expenseCategories.map(c =>
-          `<option value="${c.name}">${c.emoji} ${c.name}</option>`
+          `<option value="${c.name}" ${currentSelectedCat === c.name ? 'selected' : ''}>${c.emoji} ${c.name}</option>`
         ).join('');
 
         const total = state.fixedExpenses.reduce((acc, item) => acc + (Number(item.amount) || 0), 0);
@@ -2116,25 +2133,90 @@ function getOrCreateSheet() {
           return;
         }
 
+        const monthMovs = getMonthMovements(state.selectedYear, state.selectedMonth);
+        const monthShortLabel = new Date(state.selectedYear, state.selectedMonth, 1)
+          .toLocaleDateString('es-ES', { month: 'short' });
+
         listEl.innerHTML = state.fixedExpenses.map(item => {
           const meta = getCategoryMeta('expense', item.category);
+          const applied = isFixedAppliedInMonth(item, monthMovs);
+          const dayInfo = item.dayOfMonth ? ` · Día ${item.dayOfMonth}` : '';
+
+          const actionBtnHtml = applied
+            ? `<button type="button" onclick="window.appActions.applySingleFixed('${item.id}')" title="Volver a aplicar este gasto fijo"
+                 class="px-2.5 py-1.5 rounded-xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 text-[11px] font-bold active:scale-95 transition flex items-center gap-1">
+                 <span>✓</span> <span class="hidden sm:inline">Aplicado (${monthShortLabel})</span><span class="sm:hidden">Aplicado</span>
+               </button>`
+            : `<button type="button" onclick="window.appActions.applySingleFixed('${item.id}')"
+                 class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shadow-sm active:scale-95 transition flex items-center gap-1">
+                 <span>+</span> Aplicar
+               </button>`;
+
           return `
-            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/60">
-              <div class="flex items-center gap-3">
-                <span class="text-xl">${meta.emoji}</span>
-                <div>
-                  <div class="text-sm font-bold">${item.name}</div>
-                  <div class="text-[11px] text-slate-500 dark:text-slate-400">${item.category} · Cuenta Corriente</div>
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/60">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="text-xl shrink-0">${meta.emoji}</span>
+                <div class="min-w-0">
+                  <div class="text-sm font-bold truncate">${item.name}</div>
+                  <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${item.category} · CC${dayInfo}</div>
                 </div>
               </div>
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-extrabold text-amber-600 dark:text-amber-400">${formatCurrency(item.amount)}</span>
-                <button onclick="window.appActions.editFixed('${item.id}')" class="p-1.5 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 text-xs">✏️</button>
-                <button onclick="window.appActions.deleteFixed('${item.id}')" class="p-1.5 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 text-xs">🗑️</button>
+              <div class="flex items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/60 dark:border-slate-700/60">
+                <span class="text-sm font-extrabold text-amber-600 dark:text-amber-400 mr-1">${formatCurrency(item.amount)}</span>
+                <div class="flex items-center gap-1.5">
+                  ${actionBtnHtml}
+                  <button type="button" onclick="window.appActions.editFixed('${item.id}')" aria-label="Editar gasto fijo" class="p-1.5 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 text-xs">✏️</button>
+                  <button type="button" onclick="window.appActions.deleteFixed('${item.id}')" aria-label="Eliminar gasto fijo" class="p-1.5 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 text-xs">🗑️</button>
+                </div>
               </div>
             </div>
           `;
         }).join('');
+      }
+
+      function createFixedMovementRecord(fix) {
+        const dateStr = getFixedExpenseDateForMonth(state.selectedYear, state.selectedMonth, fix.dayOfMonth);
+        const newMov = {
+          id: 'mov_fix_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          type: 'expense',
+          amount: Number(fix.amount),
+          date: dateStr,
+          category: fix.category,
+          method: fix.method || 'CC',
+          person: state.settings.person1 || 'Tú',
+          isFixed: true,
+          fixedRefId: fix.id,
+          description: fix.name,
+          isDemo: false
+        };
+        state.movements.push(newMov);
+        pushMovementToSheet('upsert', { movement: newMov });
+        return newMov;
+      }
+
+      function applySingleFixedExpense(fixedId) {
+        const fix = state.fixedExpenses.find(f => f.id === fixedId);
+        if (!fix) return;
+
+        const monthMovs = getMonthMovements(state.selectedYear, state.selectedMonth);
+        const alreadyExists = isFixedAppliedInMonth(fix, monthMovs);
+
+        const doApply = () => {
+          createFixedMovementRecord(fix);
+          saveState();
+          renderAll();
+          showToast(`"${fix.name}" aplicado (${formatCurrency(fix.amount)})`, 'success');
+        };
+
+        if (alreadyExists) {
+          showConfirm(
+            'Gasto fijo ya aplicado',
+            `"${fix.name}" ya está registrado en ${getMonthNameES(state.selectedYear, state.selectedMonth)}. ¿Quieres añadirlo igualmente otra vez?`,
+            doApply
+          );
+        } else {
+          doApply();
+        }
       }
 
       function applyFixedExpensesToSelectedMonth() {
@@ -2144,31 +2226,11 @@ function getOrCreateSheet() {
         }
 
         const monthMovs = getMonthMovements(state.selectedYear, state.selectedMonth);
-        const dateStr = `${state.selectedYear}-${String(state.selectedMonth + 1).padStart(2, '0')}-01`;
         let addedCount = 0;
 
         state.fixedExpenses.forEach(fix => {
-          // Evitar duplicados si ya se aplicó este gasto fijo en el mes seleccionado
-          const alreadyExists = monthMovs.some(m =>
-            m.isFixed && (m.fixedRefId === fix.id || m.description?.toLowerCase() === fix.name.toLowerCase())
-          );
-
-          if (!alreadyExists) {
-            const newMov = {
-              id: 'mov_fix_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-              type: 'expense',
-              amount: Number(fix.amount),
-              date: dateStr,
-              category: fix.category,
-              method: fix.method || 'CC',
-              person: state.settings.person1 || 'Tú',
-              isFixed: true,
-              fixedRefId: fix.id,
-              description: fix.name,
-              isDemo: false
-            };
-            state.movements.push(newMov);
-            pushMovementToSheet('upsert', { movement: newMov });
+          if (!isFixedAppliedInMonth(fix, monthMovs)) {
+            createFixedMovementRecord(fix);
             addedCount++;
           }
         });
@@ -2176,9 +2238,9 @@ function getOrCreateSheet() {
         if (addedCount > 0) {
           saveState();
           renderAll();
-          showToast(`Se han aplicado ${addedCount} gasto(s) fijo(s) al mes`, 'success');
+          showToast(`Se han aplicado ${addedCount} gasto(s) fijo(s) pendiente(s)`, 'success');
         } else {
-          showToast('Los gastos fijos ya estaban aplicados en este mes', 'info');
+          showToast('Todos los gastos fijos ya estaban aplicados en este mes', 'info');
         }
       }
 
@@ -2386,6 +2448,10 @@ function getOrCreateSheet() {
           });
         },
 
+        applySingleFixed: function (id) {
+          applySingleFixedExpense(id);
+        },
+
         editFixed: function (id) {
           const item = state.fixedExpenses.find(f => f.id === id);
           if (!item) return;
@@ -2396,6 +2462,7 @@ function getOrCreateSheet() {
           document.getElementById('fixed-name').value = item.name;
           document.getElementById('fixed-amount').value = item.amount;
           document.getElementById('fixed-category').value = item.category;
+          document.getElementById('fixed-day').value = item.dayOfMonth || '';
         },
 
         deleteFixed: function (id) {
@@ -2453,6 +2520,7 @@ function getOrCreateSheet() {
         document.getElementById('cancel-fixed-edit-btn').classList.add('hidden');
         document.getElementById('fixed-name').value = '';
         document.getElementById('fixed-amount').value = '';
+        document.getElementById('fixed-day').value = '';
       }
 
       function renderAll() {
@@ -2580,13 +2648,15 @@ function getOrCreateSheet() {
           const name = document.getElementById('fixed-name').value.trim();
           const amount = parseFloat(document.getElementById('fixed-amount').value);
           const category = document.getElementById('fixed-category').value;
+          const rawDay = parseInt(document.getElementById('fixed-day').value, 10);
+          const dayOfMonth = (!isNaN(rawDay) && rawDay >= 1 && rawDay <= 31) ? rawDay : null;
 
           if (!name || !amount || amount <= 0) return;
 
           if (editId) {
             const idx = state.fixedExpenses.findIndex(f => f.id === editId);
             if (idx !== -1) {
-              state.fixedExpenses[idx] = { ...state.fixedExpenses[idx], name, amount, category };
+              state.fixedExpenses[idx] = { ...state.fixedExpenses[idx], name, amount, category, dayOfMonth };
             }
             showToast('Gasto fijo actualizado', 'success');
           } else {
@@ -2595,7 +2665,8 @@ function getOrCreateSheet() {
               name,
               amount: Math.round(amount * 100) / 100,
               category,
-              method: 'CC'
+              method: 'CC',
+              dayOfMonth
             });
             showToast('Gasto fijo añadido', 'success');
           }
